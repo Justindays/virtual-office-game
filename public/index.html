@@ -1,0 +1,870 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Firebase 虛擬辦公室</title>
+    
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-app.js';
+        import { 
+            getAuth, 
+            createUserWithEmailAndPassword, 
+            signInWithEmailAndPassword,
+            signOut,
+            onAuthStateChanged 
+        } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-auth.js';
+        import { 
+            getFirestore, 
+            collection, 
+            doc, 
+            setDoc, 
+            updateDoc,
+            addDoc,
+            onSnapshot,
+            query,
+            where,
+            orderBy,
+            serverTimestamp,
+            deleteField
+        } from 'https://www.gstatic.com/firebasejs/10.7.0/firebase-firestore.js';
+
+        // Firebase 設定 (請替換成你的設定)
+        //const firebaseConfig = {
+            // 這裡需要你的 Firebase 設定
+            // 暫時使用示例設定，實際使用時請替換
+            //apiKey: "demo-api-key",
+            //authDomain: "virtual-office-demo.firebaseapp.com",
+            //projectId: "virtual-office-demo",
+            //storageBucket: "virtual-office-demo.appspot.com",
+            //messagingSenderId: "123456789",
+            //appId: "demo-app-id"
+        //};
+        // Your web app's Firebase configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyC_KHmhYpK2yCtNdxasROEDlsibQTTgqmg",
+            authDomain: "virtual-office-game-8af9d.firebaseapp.com",
+            projectId: "virtual-office-game-8af9d",
+            storageBucket: "virtual-office-game-8af9d.firebasestorage.app",
+            messagingSenderId: "1077613362330",
+            appId: "1:1077613362330:web:22f9343d7d45fbd7d47323"
+       };
+
+        // 初始化 Firebase
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // 全域變數
+        window.firebaseAuth = auth;
+        window.firebaseDb = db;
+        window.firebaseModules = {
+            createUserWithEmailAndPassword,
+            signInWithEmailAndPassword,
+            signOut,
+            onAuthStateChanged,
+            collection,
+            doc,
+            setDoc,
+            updateDoc,
+            addDoc,
+            onSnapshot,
+            query,
+            where,
+            orderBy,
+            serverTimestamp,
+            deleteField
+        };
+    </script>
+    
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        .loading-spinner {
+            border: 3px solid #f3f3f3;
+            border-radius: 50%;
+            border-top: 3px solid #3498db;
+            width: 40px;
+            height: 40px;
+            animation: spin 2s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // Firebase 模組解構
+        const {
+            createUserWithEmailAndPassword,
+            signInWithEmailAndPassword,
+            signOut,
+            onAuthStateChanged,
+            collection,
+            doc,
+            setDoc,
+            updateDoc,
+            addDoc,
+            onSnapshot,
+            query,
+            where,
+            orderBy,
+            serverTimestamp,
+            deleteField
+        } = window.firebaseModules;
+
+        const auth = window.firebaseAuth;
+        const db = window.firebaseDb;
+
+        const VirtualOfficeGame = () => {
+            const canvasRef = useRef(null);
+            const animationRef = useRef(null);
+            const positionUpdateRef = useRef(null);
+            
+            // 應用狀態
+            const [loading, setLoading] = useState(true);
+            const [user, setUser] = useState(null);
+            const [gameState, setGameState] = useState('login');
+            const [error, setError] = useState('');
+            
+            // 遊戲數據
+            const [currentPlayer, setCurrentPlayer] = useState(null);
+            const [players, setPlayers] = useState([]);
+            const [messages, setMessages] = useState([]);
+            const [chatTarget, setChatTarget] = useState(null);
+            const [showChat, setShowChat] = useState(false);
+            const [newMessage, setNewMessage] = useState('');
+            
+            // 表單狀態
+            const [loginForm, setLoginForm] = useState({ email: '', password: '' });
+            const [registerForm, setRegisterForm] = useState({ email: '', password: '', name: '' });
+            
+            // 遊戲設定
+            const OFFICE_WIDTH = 800;
+            const OFFICE_HEIGHT = 600;
+            const PLAYER_SIZE = 30;
+            const MOVE_SPEED = 3;
+            
+            // 辦公室物件
+            const officeItems = [
+                { type: 'desk', x: 100, y: 100, width: 80, height: 40, color: '#8B4513' },
+                { type: 'desk', x: 300, y: 100, width: 80, height: 40, color: '#8B4513' },
+                { type: 'desk', x: 500, y: 100, width: 80, height: 40, color: '#8B4513' },
+                { type: 'desk', x: 100, y: 300, width: 80, height: 40, color: '#8B4513' },
+                { type: 'desk', x: 300, y: 300, width: 80, height: 40, color: '#8B4513' },
+                { type: 'desk', x: 500, y: 300, width: 80, height: 40, color: '#8B4513' },
+                { type: 'coffee', x: 50, y: 500, width: 60, height: 40, color: '#654321' },
+                { type: 'sofa', x: 600, y: 450, width: 120, height: 60, color: '#4169E1' },
+                { type: 'plant', x: 700, y: 50, width: 30, height: 40, color: '#228B22' },
+            ];
+            
+            // 鍵盤狀態
+            const [keys, setKeys] = useState({});
+
+            // Firebase 身份驗證監聽
+            useEffect(() => {
+                const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+                    setLoading(true);
+                    if (firebaseUser) {
+                        setUser(firebaseUser);
+                        
+                        // 建立或更新玩家資料
+                        const playerRef = doc(db, 'players', firebaseUser.uid);
+                        const playerData = {
+                            email: firebaseUser.email,
+                            lastSeen: serverTimestamp(),
+                            status: 'online'
+                        };
+                        
+                        try {
+                            await updateDoc(playerRef, playerData);
+                        } catch (error) {
+                            // 如果文檔不存在，建立新的
+                            await setDoc(playerRef, {
+                                ...playerData,
+                                name: firebaseUser.email.split('@')[0],
+                                x: Math.random() * (OFFICE_WIDTH - PLAYER_SIZE) + PLAYER_SIZE/2,
+                                y: Math.random() * (OFFICE_HEIGHT - PLAYER_SIZE) + PLAYER_SIZE/2,
+                                color: `hsl(${Math.random() * 360}, 70%, 60%)`
+                            });
+                        }
+                        
+                        setGameState('game');
+                    } else {
+                        setUser(null);
+                        setGameState('login');
+                    }
+                    setLoading(false);
+                });
+
+                return () => unsubscribe();
+            }, []);
+
+            // 監聽玩家數據
+            useEffect(() => {
+                if (!user) return;
+
+                const playersQuery = query(collection(db, 'players'));
+                const unsubscribe = onSnapshot(playersQuery, (snapshot) => {
+                    const playersData = [];
+                    snapshot.forEach((doc) => {
+                        const data = doc.data();
+                        playersData.push({
+                            id: doc.id,
+                            ...data
+                        });
+                        
+                        // 設置當前玩家
+                        if (doc.id === user.uid) {
+                            setCurrentPlayer({
+                                id: doc.id,
+                                ...data
+                            });
+                        }
+                    });
+                    setPlayers(playersData.filter(p => p.status === 'online'));
+                });
+
+                return () => unsubscribe();
+            }, [user]);
+
+            // 監聽聊天訊息
+            useEffect(() => {
+                if (!user || !chatTarget) return;
+
+                const messagesQuery = query(
+                    collection(db, 'messages'),
+                    where('participants', 'array-contains', user.uid),
+                    orderBy('createdAt', 'asc')
+                );
+
+                const unsubscribe = onSnapshot(messagesQuery, (snapshot) => {
+                    const messagesData = [];
+                    snapshot.forEach((doc) => {
+                        const data = doc.data();
+                        if (
+                            (data.from === user.uid && data.to === chatTarget.id) ||
+                            (data.from === chatTarget.id && data.to === user.uid)
+                        ) {
+                            messagesData.push({
+                                id: doc.id,
+                                ...data
+                            });
+                        }
+                    });
+                    setMessages(messagesData);
+                });
+
+                return () => unsubscribe();
+            }, [user, chatTarget]);
+
+            // 鍵盤控制
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    setKeys(prev => ({ ...prev, [e.key]: true }));
+                };
+                
+                const handleKeyUp = (e) => {
+                    setKeys(prev => ({ ...prev, [e.key]: false }));
+                };
+                
+                if (gameState === 'game') {
+                    window.addEventListener('keydown', handleKeyDown);
+                    window.addEventListener('keyup', handleKeyUp);
+                }
+                
+                return () => {
+                    window.removeEventListener('keydown', handleKeyDown);
+                    window.removeEventListener('keyup', handleKeyUp);
+                };
+            }, [gameState]);
+
+            // 玩家移動
+            useEffect(() => {
+                if (gameState !== 'game' || !currentPlayer || !user) return;
+                
+                const movePlayer = async () => {
+                    let newX = currentPlayer.x;
+                    let newY = currentPlayer.y;
+                    let moved = false;
+                    
+                    if (keys['ArrowLeft'] || keys['a'] || keys['A']) {
+                        newX -= MOVE_SPEED;
+                        moved = true;
+                    }
+                    if (keys['ArrowRight'] || keys['d'] || keys['D']) {
+                        newX += MOVE_SPEED;
+                        moved = true;
+                    }
+                    if (keys['ArrowUp'] || keys['w'] || keys['W']) {
+                        newY -= MOVE_SPEED;
+                        moved = true;
+                    }
+                    if (keys['ArrowDown'] || keys['s'] || keys['S']) {
+                        newY += MOVE_SPEED;
+                        moved = true;
+                    }
+                    
+                    if (!moved) return;
+                    
+                    // 邊界檢查
+                    newX = Math.max(PLAYER_SIZE/2, Math.min(OFFICE_WIDTH - PLAYER_SIZE/2, newX));
+                    newY = Math.max(PLAYER_SIZE/2, Math.min(OFFICE_HEIGHT - PLAYER_SIZE/2, newY));
+                    
+                    // 碰撞檢測
+                    for (let item of officeItems) {
+                        if (newX - PLAYER_SIZE/2 < item.x + item.width &&
+                            newX + PLAYER_SIZE/2 > item.x &&
+                            newY - PLAYER_SIZE/2 < item.y + item.height &&
+                            newY + PLAYER_SIZE/2 > item.y) {
+                            return; // 不更新位置
+                        }
+                    }
+                    
+                    // 更新 Firebase 中的位置
+                    try {
+                        const playerRef = doc(db, 'players', user.uid);
+                        await updateDoc(playerRef, {
+                            x: newX,
+                            y: newY,
+                            lastSeen: serverTimestamp()
+                        });
+                    } catch (error) {
+                        console.error('更新位置失敗:', error);
+                    }
+                };
+                
+                // 限制更新頻率
+                if (positionUpdateRef.current) {
+                    clearInterval(positionUpdateRef.current);
+                }
+                positionUpdateRef.current = setInterval(movePlayer, 100);
+                
+                return () => {
+                    if (positionUpdateRef.current) {
+                        clearInterval(positionUpdateRef.current);
+                    }
+                };
+            }, [keys, gameState, currentPlayer, user]);
+
+            // 離線時清理
+            useEffect(() => {
+                if (!user) return;
+
+                const handleBeforeUnload = async () => {
+                    try {
+                        const playerRef = doc(db, 'players', user.uid);
+                        await updateDoc(playerRef, {
+                            status: 'offline',
+                            lastSeen: serverTimestamp()
+                        });
+                    } catch (error) {
+                        console.error('離線狀態更新失敗:', error);
+                    }
+                };
+
+                window.addEventListener('beforeunload', handleBeforeUnload);
+                return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+            }, [user]);
+
+            // 繪製遊戲畫面
+            useEffect(() => {
+                if (gameState !== 'game' || !canvasRef.current) return;
+                
+                const canvas = canvasRef.current;
+                const ctx = canvas.getContext('2d');
+                
+                const render = () => {
+                    // 清空畫布
+                    ctx.fillStyle = '#F0F8FF';
+                    ctx.fillRect(0, 0, OFFICE_WIDTH, OFFICE_HEIGHT);
+                    
+                    // 繪製網格
+                    ctx.strokeStyle = '#E6E6FA';
+                    ctx.lineWidth = 1;
+                    for (let i = 0; i < OFFICE_WIDTH; i += 50) {
+                        ctx.beginPath();
+                        ctx.moveTo(i, 0);
+                        ctx.lineTo(i, OFFICE_HEIGHT);
+                        ctx.stroke();
+                    }
+                    for (let i = 0; i < OFFICE_HEIGHT; i += 50) {
+                        ctx.beginPath();
+                        ctx.moveTo(0, i);
+                        ctx.lineTo(OFFICE_WIDTH, i);
+                        ctx.stroke();
+                    }
+                    
+                    // 繪製辦公室物件
+                    officeItems.forEach(item => {
+                        ctx.fillStyle = item.color;
+                        ctx.fillRect(item.x, item.y, item.width, item.height);
+                        
+                        // 添加陰影效果
+                        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                        ctx.fillRect(item.x + 2, item.y + 2, item.width, item.height);
+                        ctx.fillStyle = item.color;
+                        ctx.fillRect(item.x, item.y, item.width, item.height);
+                        
+                        // 物件圖示
+                        ctx.fillStyle = 'white';
+                        ctx.font = 'bold 18px Arial';
+                        ctx.textAlign = 'center';
+                        const iconX = item.x + item.width/2;
+                        const iconY = item.y + item.height/2 + 6;
+                        
+                        switch(item.type) {
+                            case 'desk':
+                                ctx.fillText('💻', iconX, iconY);
+                                break;
+                            case 'coffee':
+                                ctx.fillText('☕', iconX, iconY);
+                                break;
+                            case 'sofa':
+                                ctx.fillText('🛋️', iconX, iconY);
+                                break;
+                            case 'plant':
+                                ctx.fillText('🌿', iconX, iconY);
+                                break;
+                        }
+                    });
+                    
+                    // 繪製玩家
+                    players.forEach(player => {
+                        if (!player.x || !player.y) return;
+                        
+                        const isCurrentPlayer = player.id === user?.uid;
+                        
+                        // 玩家陰影
+                        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+                        ctx.beginPath();
+                        ctx.arc(player.x + 2, player.y + 2, PLAYER_SIZE/2, 0, 2 * Math.PI);
+                        ctx.fill();
+                        
+                        // 玩家本體
+                        ctx.fillStyle = isCurrentPlayer ? '#FF4444' : (player.color || '#4CAF50');
+                        ctx.beginPath();
+                        ctx.arc(player.x, player.y, PLAYER_SIZE/2, 0, 2 * Math.PI);
+                        ctx.fill();
+                        
+                        // 玩家邊框
+                        ctx.strokeStyle = isCurrentPlayer ? '#CC0000' : '#333';
+                        ctx.lineWidth = 2;
+                        ctx.stroke();
+                        
+                        // 玩家名稱
+                        ctx.fillStyle = 'black';
+                        ctx.font = 'bold 12px Arial';
+                        ctx.textAlign = 'center';
+                        ctx.fillStyle = 'white';
+                        ctx.fillText(player.name || player.email?.split('@')[0] || 'Unknown', player.x, player.y - PLAYER_SIZE - 5);
+                        ctx.strokeStyle = 'black';
+                        ctx.lineWidth = 1;
+                        ctx.strokeText(player.name || player.email?.split('@')[0] || 'Unknown', player.x, player.y - PLAYER_SIZE - 5);
+                        
+                        // 線上狀態指示
+                        ctx.fillStyle = '#00FF00';
+                        ctx.beginPath();
+                        ctx.arc(player.x + PLAYER_SIZE/3, player.y - PLAYER_SIZE/3, 4, 0, 2 * Math.PI);
+                        ctx.fill();
+                    });
+                    
+                    animationRef.current = requestAnimationFrame(render);
+                };
+                
+                render();
+                
+                return () => {
+                    if (animationRef.current) {
+                        cancelAnimationFrame(animationRef.current);
+                    }
+                };
+            }, [gameState, players, user]);
+
+            // 點擊畫布處理
+            const handleCanvasClick = (e) => {
+                const canvas = canvasRef.current;
+                const rect = canvas.getBoundingClientRect();
+                const x = e.clientX - rect.left;
+                const y = e.clientY - rect.top;
+                
+                // 檢查是否點擊到其他玩家
+                const clickedPlayer = players.find(player => {
+                    if (player.id === user?.uid || !player.x || !player.y) return false;
+                    const distance = Math.sqrt((x - player.x) ** 2 + (y - player.y) ** 2);
+                    return distance <= PLAYER_SIZE/2;
+                });
+                
+                if (clickedPlayer) {
+                    setChatTarget(clickedPlayer);
+                    setShowChat(true);
+                }
+            };
+
+            // 登入處理
+            const handleLogin = async (e) => {
+                e.preventDefault();
+                setError('');
+                setLoading(true);
+                
+                try {
+                    await signInWithEmailAndPassword(auth, loginForm.email, loginForm.password);
+                } catch (error) {
+                    setError('登入失敗：' + error.message);
+                }
+                setLoading(false);
+            };
+
+            // 註冊處理
+            const handleRegister = async (e) => {
+                e.preventDefault();
+                setError('');
+                setLoading(true);
+                
+                try {
+                    const userCredential = await createUserWithEmailAndPassword(auth, registerForm.email, registerForm.password);
+                    const newUser = userCredential.user;
+                    
+                    // 建立玩家資料
+                    await setDoc(doc(db, 'players', newUser.uid), {
+                        email: registerForm.email,
+                        name: registerForm.name,
+                        x: Math.random() * (OFFICE_WIDTH - PLAYER_SIZE) + PLAYER_SIZE/2,
+                        y: Math.random() * (OFFICE_HEIGHT - PLAYER_SIZE) + PLAYER_SIZE/2,
+                        color: `hsl(${Math.random() * 360}, 70%, 60%)`,
+                        status: 'online',
+                        createdAt: serverTimestamp()
+                    });
+                } catch (error) {
+                    setError('註冊失敗：' + error.message);
+                }
+                setLoading(false);
+            };
+
+            // 發送訊息
+            const sendMessage = async () => {
+                if (!newMessage.trim() || !chatTarget || !user) return;
+                
+                try {
+                    await addDoc(collection(db, 'messages'), {
+                        from: user.uid,
+                        to: chatTarget.id,
+                        message: newMessage,
+                        participants: [user.uid, chatTarget.id],
+                        createdAt: serverTimestamp()
+                    });
+                    setNewMessage('');
+                } catch (error) {
+                    console.error('發送訊息失敗:', error);
+                }
+            };
+
+            // 登出處理
+            const handleLogout = async () => {
+                try {
+                    if (user) {
+                        const playerRef = doc(db, 'players', user.uid);
+                        await updateDoc(playerRef, {
+                            status: 'offline',
+                            lastSeen: serverTimestamp()
+                        });
+                    }
+                    await signOut(auth);
+                } catch (error) {
+                    console.error('登出失敗:', error);
+                }
+            };
+
+            if (loading) {
+                return React.createElement('div', {
+                    className: "min-h-screen bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center"
+                }, React.createElement('div', {
+                    className: "text-white text-center"
+                }, 
+                    React.createElement('div', { className: "loading-spinner mx-auto mb-4" }),
+                    React.createElement('p', null, '載入中...')
+                ));
+            }
+
+            if (gameState === 'login') {
+                return React.createElement('div', {
+                    className: "min-h-screen bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center"
+                }, React.createElement('div', {
+                    className: "bg-white rounded-lg shadow-xl p-8 w-96"
+                },
+                    React.createElement('h1', {
+                        className: "text-2xl font-bold text-center mb-6 text-gray-800"
+                    }, '🏢 Firebase 虛擬辦公室'),
+                    error && React.createElement('div', {
+                        className: "bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4"
+                    }, error),
+                    React.createElement('div', { className: "space-y-4" },
+                        React.createElement('div', null,
+                            React.createElement('label', {
+                                className: "block text-sm font-medium text-gray-700 mb-1"
+                            }, 'Email'),
+                            React.createElement('input', {
+                                type: "email",
+                                value: loginForm.email,
+                                onChange: (e) => setLoginForm(prev => ({ ...prev, email: e.target.value })),
+                                className: "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+                                placeholder: "your@email.com"
+                            })
+                        ),
+                        React.createElement('div', null,
+                            React.createElement('label', {
+                                className: "block text-sm font-medium text-gray-700 mb-1"
+                            }, '密碼'),
+                            React.createElement('input', {
+                                type: "password",
+                                value: loginForm.password,
+                                onChange: (e) => setLoginForm(prev => ({ ...prev, password: e.target.value })),
+                                onKeyPress: (e) => e.key === 'Enter' && handleLogin(e),
+                                className: "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500",
+                                placeholder: "請輸入密碼"
+                            })
+                        ),
+                        React.createElement('button', {
+                            onClick: handleLogin,
+                            disabled: loading,
+                            className: "w-full bg-blue-500 text-white py-2 px-4 rounded-md hover:bg-blue-600 transition-colors disabled:opacity-50"
+                        }, loading ? '登入中...' : '登入')
+                    ),
+                    React.createElement('div', {
+                        className: "mt-4 text-center"
+                    }, React.createElement('button', {
+                        onClick: () => setGameState('register'),
+                        className: "text-blue-500 hover:text-blue-700 text-sm"
+                    }, '沒有帳號？註冊新帳號'))
+                ));
+            }
+
+            if (gameState === 'register') {
+                return React.createElement('div', {
+                    className: "min-h-screen bg-gradient-to-br from-green-500 to-blue-600 flex items-center justify-center"
+                }, React.createElement('div', {
+                    className: "bg-white rounded-lg shadow-xl p-8 w-96"
+                },
+                    React.createElement('h1', {
+                        className: "text-2xl font-bold text-center mb-6 text-gray-800"
+                    }, '🆕 註冊新帳號'),
+                    error && React.createElement('div', {
+                        className: "bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4"
+                    }, error),
+                    React.createElement('div', { className: "space-y-4" },
+                        React.createElement('div', null,
+                            React.createElement('label', {
+                                className: "block text-sm font-medium text-gray-700 mb-1"
+                            }, 'Email'),
+                            React.createElement('input', {
+                                type: "email",
+                                value: registerForm.email,
+                                onChange: (e) => setRegisterForm(prev => ({ ...prev, email: e.target.value })),
+                                className: "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500",
+                                placeholder: "your@email.com"
+                            })
+                        ),
+                        React.createElement('div', null,
+                            React.createElement('label', {
+                                className: "block text-sm font-medium text-gray-700 mb-1"
+                            }, '顯示名稱'),
+                            React.createElement('input', {
+                                type: "text",
+                                value: registerForm.name,
+                                onChange: (e) => setRegisterForm(prev => ({ ...prev, name: e.target.value })),
+                                className: "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500",
+                                placeholder: "你的名字"
+                            })
+                        ),
+                        React.createElement('div', null,
+                            React.createElement('label', {
+                                className: "block text-sm font-medium text-gray-700 mb-1"
+                            }, '密碼'),
+                            React.createElement('input', {
+                                type: "password",
+                                value: registerForm.password,
+                                onChange: (e) => setRegisterForm(prev => ({ ...prev, password: e.target.value })),
+                                onKeyPress: (e) => e.key === 'Enter' && handleRegister(e),
+                                className: "w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500",
+                                placeholder: "至少6位字符"
+                            })
+                        ),
+                        React.createElement('button', {
+                            onClick: handleRegister,
+                            disabled: loading,
+                            className: "w-full bg-green-500 text-white py-2 px-4 rounded-md hover:bg-green-600 transition-colors disabled:opacity-50"
+                        }, loading ? '註冊中...' : '註冊')
+                    ),
+                    React.createElement('div', {
+                        className: "mt-4 text-center"
+                    }, React.createElement('button', {
+                        onClick: () => setGameState('login'),
+                        className: "text-green-500 hover:text-green-700 text-sm"
+                    }, '已有帳號？返回登入'))
+                ));
+            }
+
+            return React.createElement('div', {
+                className: "min-h-screen bg-gray-100"
+            },
+                // 頂部導航
+                React.createElement('div', {
+                    className: "bg-white shadow-sm p-4 flex justify-between items-center"
+                },
+                    React.createElement('div', {
+                        className: "flex items-center space-x-4"
+                    },
+                        React.createElement('h1', {
+                            className: "text-xl font-bold text-gray-800"
+                        }, '🏢 Firebase 虛擬辦公室'),
+                        React.createElement('span', {
+                            className: "text-sm text-gray-600"
+                        }, '歡迎, ', currentPlayer?.name || user?.email?.split('@')[0])
+                    ),
+                    React.createElement('div', {
+                        className: "flex items-center space-x-4"
+                    },
+                        React.createElement('span', {
+                            className: "text-sm text-gray-600 flex items-center"
+                        }, '🟢 線上: ', players.length),
+                        React.createElement('button', {
+                            onClick: handleLogout,
+                            className: "flex items-center space-x-1 text-red-500 hover:text-red-700 px-3 py-1 rounded border border-red-300 hover:border-red-500 transition-colors"
+                        }, '登出')
+                    )
+                ),
+                
+                React.createElement('div', {
+                    className: "flex"
+                },
+                    // 遊戲畫面
+                    React.createElement('div', {
+                        className: "flex-1 p-4"
+                    },
+                        React.createElement('div', {
+                            className: "bg-white rounded-lg shadow-lg p-4"
+                        },
+                            React.createElement('div', {
+                                className: "mb-4 flex justify-between items-center"
+                            },
+                                React.createElement('p', {
+                                    className: "text-sm text-gray-600"
+                                }, '🎮 使用 WASD 或方向鍵移動，點擊其他員工開始聊天'),
+                                React.createElement('div', {
+                                    className: "text-xs text-gray-500"
+                                }, '即時多人同步')
+                            ),
+                            React.createElement('canvas', {
+                                ref: canvasRef,
+                                width: OFFICE_WIDTH,
+                                height: OFFICE_HEIGHT,
+                                className: "border-2 border-gray-300 cursor-pointer rounded-lg shadow-inner",
+                                onClick: handleCanvasClick,
+                                style: { backgroundColor: '#f8fafc' }
+                            })
+                        )
+                    ),
+                    
+                    // 聊天側邊欄
+                    showChat && chatTarget && React.createElement('div', {
+                        className: "w-80 bg-white shadow-lg border-l"
+                    },
+                        React.createElement('div', {
+                            className: "p-4 border-b flex justify-between items-center bg-gray-50"
+                        },
+                            React.createElement('h3', {
+                                className: "font-semibold flex items-center"
+                            }, '💬 與 ', chatTarget.name || chatTarget.email?.split('@')[0], ' 聊天'),
+                            React.createElement('button', {
+                                onClick: () => setShowChat(false),
+                                className: "text-gray-500 hover:text-gray-700 text-xl font-bold w-6 h-6 flex items-center justify-center"
+                            }, '×')
+                        ),
+                        
+                        React.createElement('div', {
+                            className: "h-96 overflow-y-auto p-4 space-y-3 bg-gray-50"
+                        }, messages.length === 0 ? 
+                            React.createElement('div', {
+                                className: "text-center text-gray-500 text-sm mt-8"
+                            }, '還沒有對話記錄\n開始聊天吧！') :
+                            messages.map(msg =>
+                                React.createElement('div', {
+                                    key: msg.id,
+                                    className: `flex ${msg.from === user.uid ? 'justify-end' : 'justify-start'}`
+                                },
+                                    React.createElement('div', {
+                                        className: `max-w-xs p-3 rounded-lg ${
+                                            msg.from === user.uid
+                                                ? 'bg-blue-500 text-white'
+                                                : 'bg-white text-gray-800 border'
+                                        }`
+                                    },
+                                        React.createElement('div', {
+                                            className: "text-sm"
+                                        }, msg.message),
+                                        React.createElement('div', {
+                                            className: `text-xs mt-1 ${
+                                                msg.from === user.uid ? 'text-blue-100' : 'text-gray-500'
+                                            }`
+                                        }, msg.createdAt?.toDate?.()?.toLocaleTimeString?.() || '剛剛')
+                                    )
+                                )
+                            )
+                        ),
+                        
+                        React.createElement('div', {
+                            className: "p-4 border-t bg-white"
+                        },
+                            React.createElement('div', {
+                                className: "flex space-x-2"
+                            },
+                                React.createElement('input', {
+                                    type: "text",
+                                    value: newMessage,
+                                    onChange: (e) => setNewMessage(e.target.value),
+                                    onKeyPress: (e) => e.key === 'Enter' && sendMessage(),
+                                    placeholder: "輸入訊息...",
+                                    className: "flex-1 px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                                }),
+                                React.createElement('button', {
+                                    onClick: sendMessage,
+                                    disabled: !newMessage.trim(),
+                                    className: "bg-blue-500 text-white px-4 py-2 rounded-md hover:bg-blue-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                }, '📤')
+                            )
+                        )
+                    )
+                ),
+                
+                // 底部信息欄
+                React.createElement('div', {
+                    className: "bg-white border-t p-2 text-center"
+                },
+                    React.createElement('div', {
+                        className: "flex justify-center space-x-6 text-xs text-gray-500"
+                    },
+                        React.createElement('span', null, '🔥 Firebase 即時同步'),
+                        React.createElement('span', null, '🌐 多人線上'),
+                        React.createElement('span', null, '💾 雲端儲存'),
+                        currentPlayer && React.createElement('span', null, 
+                            `📍 位置: (${Math.round(currentPlayer.x)}, ${Math.round(currentPlayer.y)})`
+                        )
+                    )
+                )
+            );
+        };
+
+        // 渲染應用
+        ReactDOM.render(React.createElement(VirtualOfficeGame), document.getElementById('root'));
+    </script>
+</body>
+</html>
